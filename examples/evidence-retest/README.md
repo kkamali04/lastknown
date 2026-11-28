@@ -36,8 +36,9 @@ python3 examples/evidence-retest/run.py --candidate /path/to/new/recall --output
 ```
 
 `--quiz-home` is the HOME directory containing `.recall/recall.db`, not `.recall`
-itself. It is an explicit opt-in to use that profile. Only `query --no-daemon` is
-run there; the CLI can perform its normal schema initialization and error logging.
+itself. It is an explicit opt-in to use that profile. Only `query --no-daemon` and
+three read-only `settings get` probes run there; the CLI can perform its normal
+schema initialization and error logging.
 No `index`, `embed`, `save`, settings update or daemon operation is run on it.
 The existing local model/runtime must already work. The script removes inherited
 overrides except `RECALL_AGENT`, `RECALL_PROJECT` and `RECALL_TEAM`, which preserve

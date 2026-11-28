@@ -816,7 +816,7 @@ fn handle_query_context(
                     id: h.id,
                     title: sc.scrub(&h.title).into_owned(),
                     path: h.path,
-                    snippet: sc.scrub(&h.snippet).into_owned(),
+                        snippet: crate::query_excerpt(&sc, &h.snippet, context_chars),
                     context: p.context,
                     score: h.score,
                     source: p.source,

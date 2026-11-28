@@ -141,7 +141,7 @@ def main():
         if not (a.quiz_home / ".recall" / "recall.db").is_file(): p.error("--quiz-home has no .recall/recall.db")
         items = json.loads(a.quiz.read_text(encoding="utf-8-sig"))
         if not isinstance(items, list) or not 1 <= len(items) <= 200: p.error("quiz must contain 1..200 questions")
-        private = []; summary = []
+        private = []; summary = []; quiz_valid = True
         scope = {k: os.environ.get(k, "") for k in SCOPE_KEYS}
         report["quiz_scope"] = {"mode": "scoped" if any(scope.values()) else "operator",
                                 "identity_sha256": hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()}
@@ -153,24 +153,34 @@ def main():
         report["quiz_ranking_settings"] = knobs
         for i, item in enumerate(items):
             if not isinstance(item, dict) or not isinstance(item.get("query"), str): p.error("each question needs query text")
-            row = {"question": i + 1}; outputs = {}; warnings = {}
+            row = {"question": i + 1}; outputs = {}; warnings = {}; errors = {}
             for name, context in [("compact", 0), ("default", 1200), ("long", 2400)]:
-                hits, elapsed, stderr = query(a.candidate, a.quiz_home, item["query"], context, a.channels, preserve_scope=True)
+                try:
+                    hits, elapsed, stderr = query(a.candidate, a.quiz_home, item["query"], context, a.channels, preserve_scope=True)
+                except (RuntimeError, subprocess.TimeoutExpired, OSError, json.JSONDecodeError) as error:
+                    # Preserve other questions when one fails; private error text
+                    # stays local while the shared report includes only its hash.
+                    detail = str(error); errors[name] = detail; quiz_valid = False
+                    outputs[name] = []; warnings[name] = ""
+                    row[name] = {"execution_error": True, "error_sha256": hashlib.sha256(detail.encode()).hexdigest()}
+                    continue
                 outputs[name] = hits
                 warnings[name] = stderr
                 degraded = any(marker in stderr.lower() for marker in ("onnx runtime", "no vectors stored", "not compiled", "unknown channel", "bge: failed", "bge unavailable", "rescue"))
+                if degraded: quiz_valid = False
                 row[name] = {"seconds": elapsed, "hits": len(hits), "shown_characters": [len(h.get("snippet", "")) for h in hits],
                              "stale": [h.get("stale") for h in hits], "context_selection": [h.get("context", {}).get("selection") for h in hits],
                              "stderr_present": bool(stderr), "stderr_sha256": hashlib.sha256(stderr.encode()).hexdigest(), "degraded_backend_warning": degraded}
-            row["ranking_identical"] = identity(outputs["compact"]) == identity(outputs["default"]) == identity(outputs["long"])
-            summary.append(row); private.append({"question": i + 1, "original": item, "outputs": outputs, "stderr": warnings})
-        report["quiz"] = {"channels": a.channels, "questions": summary, "answer_scores": "not graded; read private-review.json using the frozen original key"}
+            row["ranking_identical"] = None if errors else identity(outputs["compact"]) == identity(outputs["default"]) == identity(outputs["long"])
+            summary.append(row); private.append({"question": i + 1, "original": item, "outputs": outputs, "stderr": warnings, "errors": errors})
+        report["quiz"] = {"channels": a.channels, "execution_valid": quiz_valid, "questions": summary, "answer_scores": "not graded; read private-review.json using the frozen original key"}
         (a.output / "private-review.json").write_text(json.dumps(private, ensure_ascii=False, indent=2), encoding="utf-8")
     (a.output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     passed = report["candidate"]["synthetic"]["all_candidate_checks_pass"]
     print(f"Synthetic candidate checks: {'PASS' if passed else 'FAIL'}. Report: {a.output / 'report.json'}")
     if a.quiz: print("Private query/excerpt text remains in private-review.json. Do not share it without reviewing it.")
-    return 0 if passed else 1
+    if a.quiz and not quiz_valid: print("Quiz execution had errors or channel warnings; the consolidated report retains them.")
+    return 0 if passed and (not a.quiz or quiz_valid) else 1
 
 
 if __name__ == "__main__":
