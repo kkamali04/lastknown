@@ -14,8 +14,8 @@ string such as `--no-daemon` can never be parsed as a flag.
 
 | Tool | What it does |
 |---|---|
-| `recall_search(query, top=8, channels="fts5,bge")` | hybrid keyword + vector search; trust `rank`, never `score` |
-| `recall_search_semantic(query, top=8)` | vector-only (finds notes by meaning) |
+| `recall_search(query, top=8, channels="fts5,bge", context=None)` | hybrid keyword + vector search; trust `rank`, never `score` |
+| `recall_search_semantic(query, top=8, context=None)` | vector-only (finds notes by meaning) |
 | `recall_recent(count=10)` | most recently saved memories |
 | `recall_whoami()` | the tenancy identity the server runs as and the boxes it may read (see [TENANCY.md](TENANCY.md)) |
 | `recall_health()` | binary path, index status, and a per-channel probe that reports a dead channel instead of hiding it behind the keyword tier |
@@ -23,6 +23,12 @@ string such as `--no-daemon` can never be parsed as a flag.
 The server fails loudly: a dead backend raises an error, it never returns an empty list that
 looks like "no results". It never writes to the index (`index`, `embed`, `save`, `gc` are
 deliberately not exposed).
+
+With runtime 0.1.1-alpha.1+, excerpts default to 1200 characters. Set `context=2400`
+for more surrounding evidence or `context=0` for compact output (64–8192 otherwise).
+The server preserves the CLI excerpt up to 8192 characters, shows source mtime at
+indexing and available redaction locations, and retains freshness warnings. Omitting
+`context` also works with older runtimes, which keep their shorter CLI excerpts.
 
 ## Register an installed runtime
 

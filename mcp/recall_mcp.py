@@ -14,8 +14,8 @@ Design rules, each earned the hard way on this stack:
     look identical from outside; that ambiguity has cost days here.
   * READ-ONLY — no index, no embed, no gc, no save-to-store. Indexing is a
     vault-owner operation, not something a reading agent does.
-  * TRUST `rank`, NEVER `score` — fused scores are not calibrated confidence
-    and are not comparable across channels or queries.
+  * TRUST `rank`, NEVER `score` — score is a legacy raw channel value, not
+    fused confidence, and is not comparable across channels or queries.
   * TENANCY — no tool takes an agent, project or scope argument. The boxes this
     server sees come only from the RECALL_AGENT / RECALL_PROJECT / RECALL_TEAM
     env it was launched with, inherited by every `recall` subprocess.
@@ -40,6 +40,7 @@ mcp = FastMCP("recall")
 
 DEFAULT_TIMEOUT_S = float(os.environ.get("RECALL_MCP_TIMEOUT_S", "90"))
 MAX_TOP = 50
+MAX_CONTEXT = 8192
 
 
 class RecallUnavailable(RuntimeError):
@@ -94,13 +95,19 @@ def _run(args: list[str]) -> subprocess.CompletedProcess[str]:
         ) from exc
 
 
-def _query(text: str, top: int, channels: str) -> list[dict[str, Any]]:
+def _query(text: str, top: int, channels: str, context: int | None = None) -> list[dict[str, Any]]:
     """Run one query. Flags FIRST, then `--`, then exactly one positional."""
     if not text or not text.strip():
         raise ValueError("query text must not be empty")
     top = max(1, min(int(top), MAX_TOP))
 
-    proc = _run(["query", "--top", str(top), "--channels", channels, "--json", "--", text])
+    args = ["query", "--top", str(top), "--channels", channels, "--json"]
+    if context is not None:
+        context = int(context)
+        if context != 0 and not 64 <= context <= MAX_CONTEXT:
+            raise ValueError(f"context must be 0 or 64..={MAX_CONTEXT} characters")
+        args.extend(["--context", str(context)])
+    proc = _run([*args, "--", text])
 
     if proc.returncode != 0:
         raise RecallUnavailable(
@@ -152,7 +159,7 @@ def _query(text: str, top: int, channels: str) -> list[dict[str, Any]]:
 
 
 @mcp.tool()
-def recall_search(query: str, top: int = 8, channels: str = "fts5,bge") -> str:
+def recall_search(query: str, top: int = 8, channels: str = "fts5,bge", context: int | None = None) -> str:
     """Search the local recall memory (your indexed notes, fully offline).
 
     Use this BEFORE answering anything about the user's projects, decisions,
@@ -164,10 +171,12 @@ def recall_search(query: str, top: int = 8, channels: str = "fts5,bge") -> str:
         top: how many results (1-50). 8 is a good default.
         channels: "fts5,bge" (default, hybrid), "bge" (semantic only, ~13x
             faster), or "fts5" (keyword only).
+        context: optional excerpt character budget, 64-8192; 0 is compact.
+            Omit to use the CLI default (1200 in the updated runtime).
 
     Returns a ranked list. TRUST `rank`; never threshold on `score`.
     """
-    hits = _query(query, top, channels)
+    hits = _query(query, top, channels, context)
     if not hits:
         return f"No matches for {query!r} on channels={channels!r}. The search ran correctly and found nothing."
 
@@ -188,6 +197,8 @@ def recall_search(query: str, top: int = 8, channels: str = "fts5,bge") -> str:
         if h.get("lacks"):
             lines.append(f"    CLOSEST MATCH - does not mention: {', '.join(h['lacks'])}")
         lines.append(f"    {h.get('vault_path')}")
+        if h.get("modified_at"):
+            lines.append(f"    Source modified at indexing: {h['modified_at']}")
         # stale: true = changed/deleted since indexing; stale: null = could not check (never "fresh").
         if h.get("stale") is True:
             lines.append(f"    !! STALE: {h.get('stale_note') or 'this file changed after recall indexed it; read the actual file.'}")
@@ -197,7 +208,15 @@ def recall_search(query: str, top: int = 8, channels: str = "fts5,bge") -> str:
             lines.append(f"    ? {h['stale_note']}")
         snip = (h.get("snippet") or "").replace("\n", " ").strip()
         if snip:
-            lines.append(f"    {snip[:300]}")
+            lines.append(f"    {snip[:MAX_CONTEXT]}")
+            if len(snip) > MAX_CONTEXT:
+                lines.append(f"    [MCP output truncated at {MAX_CONTEXT} characters]")
+        redactions = h.get("redactions") or []
+        if redactions:
+            locations = ", ".join(f"{r.get('kind', 'value')} at original line {r.get('line', '?')}"
+                                  for r in redactions if isinstance(r, dict))
+            if locations:
+                lines.append(f"    Redacted in original: {locations}; open the source for those values.")
         if warn:
             lines.append(f"    !! {warn}")
         lines.append("")
@@ -205,14 +224,14 @@ def recall_search(query: str, top: int = 8, channels: str = "fts5,bge") -> str:
 
 
 @mcp.tool()
-def recall_search_semantic(query: str, top: int = 8) -> str:
+def recall_search_semantic(query: str, top: int = 8, context: int | None = None) -> str:
     """Semantic-only search — finds notes by MEANING, not shared words.
 
     Use when the answer is phrased differently from the question ("how do I
     keep agents from stepping on each other" -> a note titled "worktree
     isolation"). Roughly 13x faster than the hybrid search.
     """
-    return recall_search(query=query, top=top, channels="bge")
+    return recall_search(query=query, top=top, channels="bge", context=context)
 
 
 @mcp.tool()

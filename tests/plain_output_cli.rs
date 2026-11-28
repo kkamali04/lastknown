@@ -12,6 +12,8 @@ fn cmd(home: &Path, env: &[(&str, &str)], args: &[&str]) -> Command {
         }
     }
     c.envs(env.iter().copied());
+    // These assertions include keyword-highlight colours from compact excerpts.
+    c.env("RECALL_CONTEXT_CHARS", "0");
     c
 }
 

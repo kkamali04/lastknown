@@ -2,7 +2,7 @@
   "target": "x86_64-pc-windows-msvc",
   "features": "default",
   "includes_build_dependencies": true,
-  "cargo_lock_sha256": "926c090740769a76aaaa9116fff0d0fa5531d8a619733932d449c6bd5b5007bf",
+  "cargo_lock_sha256": "3613ba534e67075d7a2a6ecc0a4030b27e15491928f71d6815d4851c09a24b94",
   "packages": [
     {
       "name": "ahash",

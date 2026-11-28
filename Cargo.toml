@@ -1,6 +1,6 @@
 [package]
 name = "recall"
-version = "0.1.0"
+version = "0.1.1-alpha.1"
 edition = "2021"
 license = "Apache-2.0"
 description = "Local-first cross-platform brain memory — FTS5 + in-process BGE vectors + graph + rg fusion, warm daemon, fully offline."

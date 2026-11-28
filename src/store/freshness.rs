@@ -305,7 +305,7 @@ fn same_stem(word: &str, term: &str) -> bool {
 /// the excerpt at once, and [`passage_check`] accepts a placement only when the whole pattern fits
 /// exactly one place: choosing one reading (all pairs are highlights) once cleared an edited line
 /// because that reading happened to fit a different, untouched line.
-fn placement_pattern(s: &str, terms: &[String]) -> String {
+pub(crate) fn placement_pattern(s: &str, terms: &[String]) -> String {
     let c: Vec<char> = s.chars().collect();
     let mut pat = String::with_capacity(s.len() * 2);
     let mut lit = String::new();

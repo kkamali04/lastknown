@@ -367,7 +367,17 @@ impl BgeSearch {
     /// [`Self::search_ids`] with each document's best-chunk cosine, best first. The cosine is
     /// what the abstain floor (`query::BGE_MIN_TOP_COSINE`) is checked against.
     pub fn search_scored(&self, query: &str, k: usize) -> Result<Vec<(i64, f32)>> {
+        Ok(self.search_scored_with_vector(query, k)?.0)
+    }
+
+    /// Reuse this query's embedding for evidence selection after ranking.
+    pub fn search_scored_with_vector(&self, query: &str, k: usize) -> Result<(Vec<(i64, f32)>, Vec<f32>)> {
         let q = self.query_vector(query)?;
+        let hits = self.search_scored_vec(&q, k)?;
+        Ok((hits, q))
+    }
+
+    fn search_scored_vec(&self, q: &[f32], k: usize) -> Result<Vec<(i64, f32)>> {
         if q.is_empty() {
             return Ok(vec![]);
         }
@@ -388,7 +398,7 @@ impl BgeSearch {
                 const ANN_CHUNK_HEADROOM: usize = 8;
                 let mut seen = std::collections::HashSet::new();
                 let ids: Vec<i64> = idx
-                    .search(&q, k.saturating_mul(ANN_CHUNK_HEADROOM), 4)
+                    .search(q, k.saturating_mul(ANN_CHUNK_HEADROOM), 4)
                     .into_iter()
                     // Denied docs out BEFORE the cut, as on the exact path (CodeRabbit, tenancy PR).
                     .filter(|id| !crate::scope::is_denied(*id) && seen.insert(*id))
@@ -398,7 +408,7 @@ impl BgeSearch {
                 let keep: std::collections::HashSet<i64> = ids.iter().copied().collect();
                 let mut best: HashMap<i64, f32> = HashMap::new();
                 for (id, v) in self.vectors.iter().filter(|(id, _)| keep.contains(id)) {
-                    let c = v.iter().zip(&q).map(|(a, b)| a * b).sum::<f32>();
+                    let c = v.iter().zip(q).map(|(a, b)| a * b).sum::<f32>();
                     let e = best.entry(*id).or_insert(f32::MIN);
                     *e = e.max(c);
                 }
@@ -410,7 +420,7 @@ impl BgeSearch {
         }
 
         // Brute-force fallback (default when feature is off or ann is None).
-        let mut per_doc = self.best_per_doc(&q);
+        let mut per_doc = self.best_per_doc(q);
         crate::scope::drop_denied(&mut per_doc);
         Ok(exact_scored(per_doc, k))
     }
@@ -1604,7 +1614,8 @@ mod tests {
             let b = &src[src.find(sig).unwrap()..];
             &b[..10 + b[10..].find("    pub").unwrap()] // up to the next method
         };
-        for sig in ["pub fn search_scored(&self", "pub fn exact_search_ids(&self"] {
+        assert!(body_of("pub fn search_scored(&self").contains("self.search_scored_with_vector(query, k)"));
+        for sig in ["pub fn search_scored_with_vector(&self", "pub fn exact_search_ids(&self"] {
             let body = body_of(sig);
             assert!(body.contains("self.query_vector(query)"), "{sig} must embed through query_vector");
             assert!(!body.contains("embed_one("), "{sig} must not embed the query its own way");

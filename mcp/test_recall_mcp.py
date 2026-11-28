@@ -8,6 +8,36 @@ import subprocess
 import recall_mcp
 
 
+def test_full_context_and_redaction_locations_survive_mcp(monkeypatch):
+    excerpt = "Introductory context. " * 30 + "The port is 43127; its only reader is the worker."
+    hit = dict(rank=0, title="Gateway", vault_path="gateway.md", snippet=excerpt,
+               stale=False, modified_at="2026-11-25 12:00 UTC",
+               redactions=[dict(kind="IP", line=14)])
+    monkeypatch.setattr(recall_mcp, "_run", lambda args: subprocess.CompletedProcess(args, 0, json.dumps([hit]), ""))
+    out = recall_mcp.recall_search("gateway")
+    assert "43127" in out and "only reader" in out
+    assert "IP at original line 14" in out
+    assert "Source modified at indexing: 2026-11-25" in out
+
+
+def test_context_is_an_option_before_user_text_and_invalid_budget_does_not_run(monkeypatch):
+    seen = []
+    def run(args):
+        seen.append(args)
+        return subprocess.CompletedProcess(args, 0, "[]", "")
+    monkeypatch.setattr(recall_mcp, "_run", run)
+    recall_mcp._query("--context", 5, "fts5", 2400)
+    assert seen == [["query", "--top", "5", "--channels", "fts5", "--json", "--context", "2400", "--", "--context"]]
+    for budget in [-1, 1, 63, 8193]:
+        try:
+            recall_mcp._query("gateway",5,"fts5",budget)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid budget should fail before spawning recall")
+    assert len(seen) == 1
+
+
 def _fake_run(bge_rc, bge_stdout, bge_stderr):
     def run(args):
         if args[0] == "status":

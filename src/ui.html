@@ -85,7 +85,7 @@ input::placeholder{color:#5f6675}
 .card{border-top:1px solid var(--rule);padding:14px 0}
 .card h3{font:500 17px/1.3 var(--serif);margin:0 0 3px}
 .card .path{font:12px var(--mono);color:var(--muted);word-break:break-all}
-.card .snip{margin:7px 0 0;max-width:72ch}
+.card .snip{margin:7px 0 0;max-width:72ch;white-space:pre-wrap}
 .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
 .chip{font:11.5px var(--mono);border:1px solid var(--rule);border-radius:5px;padding:1px 7px;color:var(--muted)}
 .chip.warn{color:var(--rust);border-color:#5a3a26}.chip.bad{color:var(--brick);border-color:#5c2a28}
@@ -310,7 +310,7 @@ $("qf").onsubmit = async ev => {
       const c = el("article", "card");
       c.append(el("h3", "", (h.rank + 1) + ". " + (h.title || h.vault_path || "Untitled")));
       if (h.vault_path) c.append(el("div", "path", h.vault_path));
-      if (h.snippet) c.append(el("p", "snip", h.snippet.replace(/\s+/g, " ")));
+      if (h.snippet) c.append(el("p", "snip", h.snippet));
       const chips = el("div", "chips");
       chips.append(el("span", "chip", h.source));
       for (const [k, v] of Object.entries(h.scores || {})) chips.append(el("span", "chip", k + " " + Number(v).toFixed(3)));

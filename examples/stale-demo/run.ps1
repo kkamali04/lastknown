@@ -16,6 +16,9 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ("recall-stale-demo-" + [Guid]::NewG
 New-Item -ItemType Directory -Path "$tmp\home", "$tmp\vault" | Out-Null
 Get-ChildItem Env: | Where-Object { $_.Name -like 'RECALL_*' } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
 $env:HOME = "$tmp\home"; $env:USERPROFILE = "$tmp\home"
+# This demo contrasts nearby edits with the original compact passage. The
+# evidence-retest example checks freshness of the new expanded default.
+$env:RECALL_CONTEXT_CHARS = '0'
 $note = "$tmp\vault\api-notes.md"
 $script:bad = 0
 $script:out = ''

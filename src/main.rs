@@ -9,6 +9,7 @@ mod bge;
 mod ce;
 mod daemon;
 mod dream;
+mod evidence;
 mod eval;
 mod gemini;
 mod judge;
@@ -92,7 +93,7 @@ fn vault_secret(key: &str) -> Result<String> {
 #[derive(Parser)]
 #[command(
     name = "recall",
-    version = "0.1.0",
+    version,
     about = "Local-first cross-platform brain memory — FTS5 + in-process BGE vectors + graph + rg fusion, warm daemon, fully offline."
 )]
 struct Cli {
@@ -184,6 +185,9 @@ enum Commands {
         /// RECALL_VERBOSE=1 does. Warnings and errors print either way.
         #[arg(long)]
         verbose: bool,
+        /// Maximum excerpt characters (default 1200); 0 keeps compact excerpts.
+        #[arg(long, value_parser = clap::value_parser!(u16).range(0..=8192))]
+        context: Option<u16>,
     },
     /// Capture an observation into the memory store. Keyword-searchable at once; `recall embed` adds its vector.
     Save {
@@ -608,11 +612,12 @@ fn run(cli: Cli) -> Result<()> {
             json,
             allow_fallback,
             verbose,
+            context,
         } => {
             if verbose {
                 std::env::set_var("RECALL_VERBOSE", "1"); // before any thread starts; bge::chatter reads it
             }
-            cmd_query(text, top, channels, via_daemon, no_daemon, json, allow_fallback)?;
+            cmd_query(text, top, channels, via_daemon, no_daemon, json, allow_fallback, context)?;
         }
         Commands::Save { text, source, share } => {
             cmd_save(text, source, share)?;
@@ -820,6 +825,8 @@ struct QueryJsonHit {
     vault_path: String,
     title: String,
     snippet: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<evidence::Context>,
     source: String,
     ranks: std::collections::BTreeMap<String, usize>,
     scores: std::collections::BTreeMap<String, f64>,
@@ -1701,7 +1708,15 @@ fn cmd_query(
     no_daemon: bool,
     json_out: bool,
     allow_fallback: bool,
+    context: Option<u16>,
 ) -> Result<()> {
+    let context_chars = evidence::validate(match context {
+        Some(n) => n as usize,
+        None => match std::env::var("RECALL_CONTEXT_CHARS") {
+            Ok(n) => n.parse::<usize>().context("RECALL_CONTEXT_CHARS must be an integer")?,
+            Err(_) => evidence::DEFAULT_CONTEXT,
+        },
+    })?;
     let top: usize = top.as_deref().unwrap_or("5").parse().unwrap_or(5);
     // Mirror the daemon's server-side guard on the in-process path: `query::fused`
     // computes `top * 4` (multiply-overflow risk for a pathological `top`) and makes
@@ -1765,7 +1780,7 @@ fn cmd_query(
     // refused by version and the query falls through to the in-process path, which is scoped.
     if !no_daemon && !allow_fallback && (via_daemon || daemon::DaemonInfo::read().is_some()) {
         if let Some(info) = daemon::DaemonInfo::read() {
-            match daemon::query_daemon(&info.addr, &text, top, &channels) {
+            match daemon::query_daemon_with_context(&info.addr, &text, top, &channels, context_chars) {
                 Some(daemon_hits) => {
                     // Print using the same format as the in-process path.
                     if daemon_hits.is_empty() {
@@ -1794,6 +1809,7 @@ fn cmd_query(
                                 vault_path: h.path.clone(),
                                 title: sc.scrub(&h.title).into_owned(),
                                 snippet: sc.scrub(&h.snippet).into_owned(),
+                                context: h.context.clone(),
                                 // A pre-2026-10-29 daemon sends no source; never claim "local".
                                 source: if h.source.is_empty() {
                                     "unknown".to_string()
@@ -1876,13 +1892,14 @@ fn cmd_query(
     } else {
         None
     };
-    let hits = query::fused_sourced(
+    let hits = query::fused_sourced_with_context(
         &store,
         bge.as_ref(),
         qwen.as_ref(),
         &text,
         top,
         &channels,
+        context_chars,
     )?;
 
     if hits.is_empty() {
@@ -1911,6 +1928,7 @@ fn cmd_query(
                 vault_path: h.path.clone(),
                 title: sc.scrub(&h.title).into_owned(),
                 snippet: sc.scrub(&h.snippet).into_owned(),
+                context: p.context.clone(),
                 source: p.source.clone(),
                 ranks: p.ranks.clone(),
                 scores: p.scores.clone(),
@@ -6270,7 +6288,7 @@ fn cmd_status(json: bool, min_coverage: Option<f64>) -> Result<()> {
             .map(store::freshness::fmt_utc)
             .unwrap_or_else(|| "never".into());
         println!(
-            "   freshness     : {} changed, {} deleted, {} new on disk, not yet re-indexed (refresh: {}; last ok: {last})",
+            "   freshness     : {} changed, {} deleted, {} new on disk, not yet re-indexed (refresh: {}; last successful refresh: {last})",
             c.changed,
             c.deleted,
             c.new_pending,
@@ -6619,6 +6637,7 @@ mod provenance_output_tests {
             vault_path: "a.md".into(),
             title: "A".into(),
             snippet: String::new(),
+            context: None,
             source: "fts5+bge".into(),
             ranks: BTreeMap::from([("fts5".to_string(), 1), ("bge".to_string(), 0)]),
             scores: BTreeMap::from([("fts5".to_string(), 2.5), ("bge".to_string(), 0.78)]),

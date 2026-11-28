@@ -12,6 +12,9 @@ fn recall(home: &Path, args: &[&str]) -> String {
             c.env_remove(k);
         }
     }
+    // Preserve coverage of legacy highlighted excerpts; expanded evidence has
+    // its own end-to-end freshness tests in evidence_context_cli.rs.
+    c.env("RECALL_CONTEXT_CHARS", "0");
     let out = c.output().expect("run recall");
     assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))

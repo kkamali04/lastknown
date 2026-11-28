@@ -111,6 +111,9 @@ pub struct Provenance {
     /// hit of a query. The CLI's "Not found in the indexed text: ..." line reads it. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub absent: Vec<String>,
+    /// Source context chosen after ranking; absent in compact/benchmark mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<crate::evidence::Context>,
 }
 
 /// [`Provenance`] of `id`, from the channel lists and each channel's raw scores. Pure.
@@ -1492,7 +1495,18 @@ pub fn fused_sourced(
     top: usize,
     channels: &[String],
 ) -> Result<Vec<(Hit, Provenance)>> {
-    let out = prof::time("query total", || fused_sourced_inner(store, bge, qwen, query, top, channels));
+    let out = prof::time("query total", || fused_sourced_inner(store, bge, qwen, query, top, channels, None));
+    prof::report(query, top);
+    out
+}
+
+/// Identical retrieval and scoring, followed by bounded display evidence.
+pub fn fused_sourced_with_context(
+    store: &Store, bge: Option<&BgeSearch>, qwen: Option<&crate::qwen3::Qwen3Search>,
+    query: &str, top: usize, channels: &[String], context_chars: usize,
+) -> Result<Vec<(Hit, Provenance)>> {
+    crate::evidence::validate(context_chars)?;
+    let out = prof::time("query total", || fused_sourced_inner(store, bge, qwen, query, top, channels, Some(context_chars)));
     prof::report(query, top);
     out
 }
@@ -1572,6 +1586,7 @@ fn fused_sourced_inner(
     query: &str,
     top: usize,
     channels: &[String],
+    context_chars: Option<usize>,
 ) -> Result<Vec<(Hit, Provenance)>> {
     let want: Vec<String> = channels.iter().map(|c| c.trim().to_lowercase()).collect();
     // Tenancy: resident vector channels skip rows this reader cannot see, so they still fill k.
@@ -1587,6 +1602,7 @@ fn fused_sourced_inner(
 
     let mut ranked: Vec<Ranked> = Vec::new();
     let mut id_hit: HashMap<i64, Hit> = HashMap::new();
+    let mut evidence_vector: Option<Vec<f32>> = None;
     let mut fts5_seed_hits: Option<Vec<Hit>> = None;
     // Why the query abstained: one entry per rule that failed, printed on one stderr line.
     //
@@ -1660,7 +1676,8 @@ fn fused_sourced_inner(
             let top = store.fts_judge_ids(query, LEXICAL_JUDGE_DEPTH)?;
             fts_ev = Some(j.evidences(store, &top)?);
         }
-        let mut scored = bge_scored(store, bge, query, depth, &mut id_hit)?;
+        let (mut scored, vector) = bge_scored_with_vector(store, bge, query, depth, &mut id_hit)?;
+        evidence_vector = vector;
         // Before the judge sees bge's evidence: abstaining on a doc the reader cannot see would
         // reveal that it exists.
         let mut bge_ids: Vec<i64> = scored.iter().map(|s| s.0).collect();
@@ -2011,6 +2028,9 @@ fn fused_sourced_inner(
             }
         }
         p.closest_match = closest;
+    }
+    if let Some(chars) = context_chars {
+        prof::time("evidence", || crate::evidence::expand(store, &mut out, query, chars, evidence_vector.as_deref()))?;
     }
     Ok(out)
 }
@@ -2398,8 +2418,15 @@ fn bge_scored(
     depth: usize,
     id_hit: &mut HashMap<i64, Hit>,
 ) -> Result<Vec<(i64, f32)>> {
-    let Some(bge) = bge else { return Ok(vec![]) };
-    let scored = prof::time("bge_search", || bge.search_scored(query, depth))?;
+    Ok(bge_scored_with_vector(store, bge, query, depth, id_hit)?.0)
+}
+
+fn bge_scored_with_vector(
+    store: &Store, bge: Option<&BgeSearch>, query: &str, depth: usize,
+    id_hit: &mut HashMap<i64, Hit>,
+) -> Result<(Vec<(i64, f32)>, Option<Vec<f32>>)> {
+    let Some(bge) = bge else { return Ok((vec![], None)) };
+    let (scored, vector) = prof::time("bge_search", || bge.search_scored_with_vector(query, depth))?;
     for (id, cos) in &scored {
         if !id_hit.contains_key(id) {
             if let Some(mut h) = prof::time("bge_hit_by_id", || store.hit_by_id(*id))? {
@@ -2408,7 +2435,7 @@ fn bge_scored(
             }
         }
     }
-    Ok(scored)
+    Ok((scored, Some(vector)))
 }
 
 pub fn qwen3_ids(

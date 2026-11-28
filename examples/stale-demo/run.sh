@@ -15,6 +15,8 @@ TMP=$(mktemp -d) || exit 2
 trap 'rm -rf "$TMP"' EXIT
 for v in $(env | sed -n 's/^\(RECALL_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
 export HOME="$TMP/home" USERPROFILE="$TMP/home"
+# Keep this compact-passage demo compatible with the frozen alpha runtime.
+export RECALL_CONTEXT_CHARS=0
 mkdir -p "$HOME" "$TMP/vault"
 NOTE="$TMP/vault/api-notes.md"
 BAD=0

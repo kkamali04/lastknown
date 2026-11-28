@@ -121,7 +121,8 @@ impl DaemonInfo {
 /// (RECALL_ABSTAIN_POLICY=label); RECALL_JUDGE=haiku may label a confident set.
 /// 21 = cli-quality: one weak-list decision (the "every hit lacks a subject" case folds into closest_match),
 /// the pre-registered `agree` override, and `absent` (words no note holds) per hit.
-pub const WIRE_PROTO: u64 = 21;
+/// 22 = bounded evidence context; clients pass the display budget explicitly.
+pub const WIRE_PROTO: u64 = 22;
 
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
@@ -141,6 +142,8 @@ enum Request {
         project: Option<String>,
         #[serde(default)]
         team: Option<String>,
+        #[serde(default = "default_context")]
+        context_chars: usize,
     },
 }
 
@@ -150,6 +153,8 @@ struct HitWire {
     title: String,
     path: String,
     snippet: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<crate::evidence::Context>,
     /// 🔴 ADDED 2026-08-21. Its absence was a silent fail-open.
     ///
     /// `fused()` computes a real score, and the daemon used to drop it here, so every result
@@ -527,6 +532,7 @@ struct Job {
     k: usize,
     channels: Vec<String>,
     who: (Option<String>, Option<String>, Option<String>),
+    context_chars: usize,
 }
 
 /// Start the query workers. Each opens its own connection and defers calibration to `calib`;
@@ -563,7 +569,7 @@ fn spawn_workers(
                         Ok(store) => {
                             let watch = Watchdog::start(store, &job.out, &shutdown);
                             let bge = bge.read();
-                            let resp = handle_scoped_query(store, &bge, &job.q, job.k, &job.channels, job.who);
+                            let resp = handle_scoped_query_context(store, &bge, &job.q, job.k, &job.channels, job.who, job.context_chars);
                             match watch.finish(store) {
                                 Some(why) => Response::err(format!("recall daemon: query cancelled: {why}")),
                                 None => resp,
@@ -708,8 +714,8 @@ fn serve(listener: &TcpListener, store: &Store, jobs: &std::sync::mpsc::Sender<J
                 let resp = Response::err(format!("unknown cmd: {}", cmd));
                 let _ = writeln!(write_stream, "{}", serde_json::to_string(&resp).unwrap());
             }
-            Request::Query { q, k, channels, agent, project, team } => {
-                let job = Job { out: write_stream, q, k, channels, who: (agent, project, team) };
+            Request::Query { q, k, channels, agent, project, team, context_chars } => {
+                let job = Job { out: write_stream, q, k, channels, who: (agent, project, team), context_chars };
                 if let Err(std::sync::mpsc::SendError(mut job)) = jobs.send(job) {
                     let resp = Response::err("recall daemon: no query worker is running");
                     let _ = writeln!(job.out, "{}", serde_json::to_string(&resp).unwrap());
@@ -729,12 +735,21 @@ fn handle_scoped_query(
     q: &str,
     k: usize,
     channels: &[String],
-    (agent, project, team): (Option<String>, Option<String>, Option<String>),
+    who: (Option<String>, Option<String>, Option<String>),
+) -> Response {
+    handle_scoped_query_context(store, bge, q, k, channels, who, default_context())
+}
+
+fn default_context() -> usize { crate::evidence::DEFAULT_CONTEXT }
+
+fn handle_scoped_query_context(
+    store: &Store, bge: &Option<BgeSearch>, q: &str, k: usize, channels: &[String],
+    (agent, project, team): (Option<String>, Option<String>, Option<String>), context_chars: usize,
 ) -> Response {
     match crate::scope::resolve(agent, project, team) {
         Ok(reader) => {
             crate::scope::set(reader);
-            let r = handle_query(store, bge, q, k, channels);
+            let r = handle_query_context(store, bge, q, k, channels, context_chars);
             crate::scope::set(crate::scope::Reader::Operator);
             r
         }
@@ -749,6 +764,13 @@ fn handle_query(
     k: usize,
     channels: &[String],
 ) -> Response {
+    handle_query_context(store, bge, q, k, channels, default_context())
+}
+
+fn handle_query_context(
+    store: &Store, bge: &Option<BgeSearch>, q: &str, k: usize, channels: &[String], context_chars: usize,
+) -> Response {
+    if let Err(e) = crate::evidence::validate(context_chars) { return Response::err(e.to_string()); }
     #[cfg(test)]
     {
         // a slow query that, like a SQLite statement, stops when the watchdog cancels it
@@ -784,7 +806,7 @@ fn handle_query(
     }
     // Settings re-read per request (one small file), so a toggle takes effect without a restart.
     let sc = crate::scrub::Scrubber::new(&crate::scrub::Config::load());
-    match crate::query::fused_sourced(store, bge.as_ref(), None, q, k, channels) {
+    match crate::query::fused_sourced_with_context(store, bge.as_ref(), None, q, k, channels, context_chars) {
         Ok(hits) => Response::Hits {
             ok: true,
             proto: WIRE_PROTO,
@@ -795,6 +817,7 @@ fn handle_query(
                     title: sc.scrub(&h.title).into_owned(),
                     path: h.path,
                     snippet: sc.scrub(&h.snippet).into_owned(),
+                    context: p.context,
                     score: h.score,
                     source: p.source,
                     ranks: p.ranks,
@@ -821,6 +844,8 @@ pub struct DaemonHit {
     pub title: String,
     pub path: String,
     pub snippet: String,
+    #[serde(default)]
+    pub context: Option<crate::evidence::Context>,
     /// `#[serde(default)]` is REQUIRED, not decoration: a resident daemon can be older than the
     /// client that talks to it — that is the normal state on this machine, where the daemon is
     /// long-lived and survives rebuilds. Without the default, a new client meeting a pre-2026-08-21
@@ -857,6 +882,10 @@ pub struct DaemonHit {
 /// Returns `None` if the daemon is not running or any I/O error occurs —
 /// callers must fall through to the in-process path.
 pub fn query_daemon(addr: &str, q: &str, k: usize, channels: &[String]) -> Option<Vec<DaemonHit>> {
+    query_daemon_with_context(addr, q, k, channels, default_context())
+}
+
+pub fn query_daemon_with_context(addr: &str, q: &str, k: usize, channels: &[String], context_chars: usize) -> Option<Vec<DaemonHit>> {
     use std::net::TcpStream;
     let sock = addr.parse().ok()?;
     let stream =
@@ -876,7 +905,8 @@ pub fn query_daemon(addr: &str, q: &str, k: usize, channels: &[String]) -> Optio
         "channels": channels,
         "agent": agent,
         "project": project,
-        "team": team
+        "team": team,
+        "context_chars": context_chars
     });
     writeln!(write_stream, "{}", req).ok()?;
 
@@ -981,6 +1011,7 @@ mod tests {
             title: "T".into(),
             path: "a.md".into(),
             snippet: String::new(),
+            context: None,
             score,
             source: source.into(),
             ranks: BTreeMap::from([("fts5".to_string(), 0)]),
@@ -1026,8 +1057,8 @@ mod tests {
             let line = serde_json::json!({"ok": true, "proto": WIRE_PROTO, "hits": [v]}).to_string();
             assert!(parse_hits_reply(&line).is_none(), "missing {drop} must not be served");
         }
-        // T19: the previous proto (20: answerability judge, pre-cli-quality closest rules) is refused.
-        assert_eq!(WIRE_PROTO, 21);
+        // The previous proto lacks bounded evidence context and is refused.
+        assert_eq!(WIRE_PROTO, 22);
         let prev = serde_json::json!({"ok": true, "proto": WIRE_PROTO - 1,
             "hits": [serde_json::to_value(wire(1, 3.0, "fts5")).unwrap()]}).to_string();
         assert!(parse_hits_reply(&prev).is_none(), "previous proto refused");
@@ -1044,6 +1075,25 @@ mod tests {
         assert!(hits[0].closest_match && hits[0].lacks.is_empty());
         let plain = serde_json::to_string(&Response::Hits { ok: true, proto: WIRE_PROTO, hits: vec![wire(1, 3.0, "fts5")] }).unwrap();
         assert!(!plain.contains("closest_match") && !parse_hits_reply(&plain).unwrap()[0].closest_match);
+    }
+
+    #[test]
+    fn expanded_context_survives_daemon_wire_and_invalid_budgets_are_refused() {
+        let _guard = crate::query::tests::env_lock();
+        let store = crate::query::tests::in_memory_store();
+        store.insert("gateway.md", "Signal gateway", "# Signal gateway\n\nThe gateway routes local requests for development tooling.\n\nOperator setting: PORT=43127.\nOnly reader: background worker.\n", "vault").unwrap();
+        let channels = vec!["fts5".to_string()];
+        let request = |n| handle_query_context(&store, &None, "Signal gateway", 5, &channels, n);
+        let compact = parse_hits_reply(&serde_json::to_string(&request(0)).unwrap()).unwrap();
+        let expanded = parse_hits_reply(&serde_json::to_string(&request(1200)).unwrap()).unwrap();
+        assert!(!compact[0].snippet.contains("43127"));
+        assert!(expanded[0].snippet.contains("43127"));
+        assert_eq!(expanded[0].context.as_ref().unwrap().selection, "keyword");
+        assert_eq!(compact[0].id, expanded[0].id);
+        assert_eq!(compact[0].score.to_bits(), expanded[0].score.to_bits());
+        assert_eq!(compact[0].ranks, expanded[0].ranks);
+        assert_eq!(compact[0].scores, expanded[0].scores);
+        for n in [1,63,8193] { assert!(matches!(request(n), Response::Error { .. })); }
     }
 
     #[test]

@@ -51,6 +51,10 @@ internet for pinned runtime/model and MCP dependencies. Rust is unnecessary.
 |---|---|---|---|
 | [ZIP](https://github.com/kkamali04/lastknown/releases/download/v0.1.0-alpha.1/lastknown-windows-x64.zip) | [tar.gz](https://github.com/kkamali04/lastknown/releases/download/v0.1.0-alpha.1/lastknown-linux-x64.tar.gz) | [tar.gz](https://github.com/kkamali04/lastknown/releases/download/v0.1.0-alpha.1/lastknown-linux-arm64.tar.gz) | [tar.gz](https://github.com/kkamali04/lastknown/releases/download/v0.1.0-alpha.1/lastknown-macos-arm64.tar.gz) |
 
+The source **0.1.1-alpha.1 candidate** adds longer answer excerpts and matched semantic
+passages. The downloads above remain the earlier alpha. See the [change notes](docs/EVIDENCE-UPDATE.md)
+and [one-pass retest](examples/evidence-retest/README.md); no new private-quiz score is claimed.
+
 ```powershell
 # Windows — from the extracted package
 powershell -ExecutionPolicy Bypass -File .\Install-Lastknown.ps1 -Vault "$HOME\notes"
