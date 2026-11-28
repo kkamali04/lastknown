@@ -40,12 +40,16 @@ itself. It is an explicit opt-in to use that profile. Only `query --no-daemon` i
 run there; the CLI can perform its normal schema initialization and error logging.
 No `index`, `embed`, `save`, settings update or daemon operation is run on it.
 The existing local model/runtime must already work. The script removes inherited
-`RECALL_*` overrides; use the durable settings from the original test profile.
+overrides except `RECALL_AGENT`, `RECALL_PROJECT` and `RECALL_TEAM`, which preserve
+the quiz reader's scope. Use the durable settings from the original test profile.
+Shared scope metadata contains a mode and identity hash, not the names.
 
 The quiz runs each question at 0, 1200 and 2400 characters. `report.json` includes
 versions, binary hashes, OS/architecture, mechanical checks, result counts, timing,
-freshness flags and rank parity; it omits queries, file paths and excerpts.
-`private-review.json` contains the queries and complete hits **for local scoring**.
+freshness flags, ranking settings, safe warning indicators and rank parity; it omits
+queries, file paths and excerpts. A nonzero `stale_penalty` can reorder final results
+when a longer excerpt changes freshness, so assess parity under the recorded settings.
+`private-review.json` contains the queries, complete hits and stderr **for local scoring**.
 Do not send that private file without inspecting it. The script does not infer PASS
 from substring matching or silently update a stale answer key.
 

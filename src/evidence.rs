@@ -1,5 +1,7 @@
 //! Bounded evidence for already-ranked hits. Never changes IDs, ranks or scores,
 //! reads live files, or reverses storage redaction.
+//! Bounds apply to returned text/Rust buffers. SQLite can materialize a full
+//! field internally for substr/instr; total peak memory is not bounded here.
 use anyhow::{bail, Result};
 use rusqlite::OptionalExtension;
 use crate::{query::Provenance, store::{Hit, Store}};
@@ -31,7 +33,7 @@ pub fn expand(store: &Store, hits: &mut [(Hit, Provenance)], query: &str,
     validate(chars)?;
     if chars == 0 { return Ok(()); }
     let terms = crate::store::freshness::query_terms(query);
-    for (hit, provenance) in hits {
+    for (hit, provenance) in hits.iter_mut() {
         let Some((length, prefix)) = body_prefix(store, hit.id)? else { continue };
         if length == 0 { continue; }
         let keyword = provenance.ranks.contains_key("fts5")
@@ -50,7 +52,8 @@ pub fn expand(store: &Store, hits: &mut [(Hit, Provenance)], query: &str,
             (span, "keyword")
         } else {
             // A deep FTS hit may lie past the bounded prefix. Locate its literal
-            // unmarked text using SQLite BLOB byte offsets, without loading the body.
+            // unmarked text using SQLite BLOB byte offsets, without copying the
+            // entire body into a Rust String (SQLite may materialize it internally).
             if let Some(span) = if provenance.ranks.contains_key("fts5") { deep_keyword(store, hit, &terms)? } else { None } {
                 (span, "keyword")
             } else if provenance.ranks.contains_key("fts5") {
@@ -66,7 +69,13 @@ pub fn expand(store: &Store, hits: &mut [(Hit, Provenance)], query: &str,
         } else {
             body_window(store, hit.id, anchor.0, chars)?
         };
-        if let Some((snippet, start, end)) = window(&text, anchor.0.saturating_sub(base), chars) {
+        let mut focus = anchor.0.saturating_sub(base);
+        if selection == "semantic" {
+            // The winning chunk can exceed the display budget. A matching line
+            // within that same chunk is a better anchor than its opening.
+            focus = semantic_focus(&text, focus, anchor.1.saturating_sub(base), &terms);
+        }
+        if let Some((snippet, start, end)) = window(&text, focus, chars) {
             let start = start + base;
             let end = end + base;
             let mut shown = snippet.to_string();
@@ -78,7 +87,37 @@ pub fn expand(store: &Store, hits: &mut [(Hit, Provenance)], query: &str,
                 indexed_byte_start: start, indexed_byte_end: end, truncated });
         }
     }
+    // FTS token counts are not character bounds (one token can be enormous).
+    // Even unlocated/missing-body fallbacks must respect the display budget.
+    // No byte-location metadata is invented for such a compact fallback.
+    for (hit, _) in hits { clip(&mut hit.snippet, chars); }
     Ok(())
+}
+
+pub fn clip(text: &mut String, chars: usize) {
+    if chars == 0 { return; }
+    if text.chars().count() > chars {
+        let at = text.char_indices().nth(chars.saturating_sub(1)).map(|(i,_)| i).unwrap_or(0);
+        text.truncate(at); text.push('…');
+    }
+}
+
+fn semantic_focus(text: &str, start: usize, end: usize, terms: &[String]) -> usize {
+    let end = end.min(text.len());
+    let Some(chunk) = text.get(start..end) else { return start };
+    let words: Vec<String> = terms.iter().take(64).map(|s| regex::escape(s)).collect();
+    if words.is_empty() { return start; }
+    let Ok(pattern) = regex::Regex::new(&format!(r"(?i)\b(?:{})\b", words.join("|"))) else { return start };
+    let (mut offset, mut best, mut count) = (start, start, 0);
+    for line in chunk.split_inclusive('\n') {
+        let matches: Vec<_> = pattern.find_iter(line).collect();
+        let unique: std::collections::HashSet<_> = matches.iter().map(|m| m.as_str().to_lowercase()).collect();
+        if unique.len() > count {
+            count = unique.len(); best = offset + matches[0].start();
+        }
+        offset += line.len();
+    }
+    best
 }
 
 fn body_prefix(store: &Store, id: i64) -> Result<Option<(usize, String)>> {
@@ -89,7 +128,7 @@ fn body_prefix(store: &Store, id: i64) -> Result<Option<(usize, String)>> {
     Ok(row.map(|(n, bytes)| (n, trim_utf8(bytes, 0).0)))
 }
 
-/// A single small window even for a very large transcript. Trim partial UTF-8
+/// A small returned window even for a very large transcript. Trim partial UTF-8
 /// only at the two read boundaries; offsets still refer to actual stored bytes.
 fn body_window(store: &Store, id: i64, anchor: usize, chars: usize) -> Result<(String, usize)> {
     let before = chars.saturating_mul(2);
@@ -212,6 +251,38 @@ mod tests {
     fn partial_utf8_read_boundaries_are_not_lossy_evidence() {
         let (s,at) = trim_utf8(vec![0x82,0xac,b'x',0xc3],100);
         assert_eq!((s,at),("x".into(),102));
+    }
+
+    #[test]
+    fn the_answer_near_the_end_of_a_winning_chunk_is_not_cut_off() {
+        let _guard = crate::query::tests::env_lock();
+        let store = Store::open_at(std::path::Path::new(":memory:")).unwrap();
+        let body=format!("# Decision\n{}\nThe listener stopped because idle polling cost 43 units each week.\n", "Background detail. ".repeat(75));
+        let id=store.insert("decision.md","Decision",&body,"vault").unwrap();
+        let span=crate::store::ChunkPlacement { heading_path:"Decision",char_start:0,char_end:body.len() };
+        assert!(store.replace_chunk_embeddings(id,2,&[(crate::bge::to_bytes(&[1.,0.]),span)],&crate::store::sha256_hex(body.as_bytes())).unwrap());
+        let mut p=Provenance::default(); p.ranks.insert("bge".into(),0); p.scores.insert("bge".into(),1.);
+        let mut hits=vec![(store.hit_by_id(id).unwrap().unwrap(),p)];
+        expand(&store,&mut hits,"listener polling cost",1200,Some(&[1.,0.])).unwrap();
+        assert!(hits[0].0.snippet.contains("43 units each week"));
+        assert_eq!(hits[0].1.context.as_ref().unwrap().selection,"semantic");
+    }
+
+    #[test]
+    fn unlocated_fts_fallbacks_and_missing_bodies_are_bounded() {
+        let _guard = crate::query::tests::env_lock();
+        let store=Store::open_at(std::path::Path::new(":memory:")).unwrap();
+        for (query, word) in [("x","x"),("cafe","café")] {
+            let body=format!("{word} {}", "z".repeat(20000));
+            let id=store.insert(&format!("{query}.md"),"Note",&body,"vault").unwrap();
+            let mut p=Provenance::default(); p.ranks.insert("fts5".into(),0);
+            let mut h=store.hit_by_id(id).unwrap().unwrap(); h.snippet=format!("[{word}] {}", "z".repeat(20000));
+            let mut hits=vec![(h,p)]; expand(&store,&mut hits,query,64,None).unwrap();
+            assert!(hits[0].0.snippet.chars().count()<=64 && hits[0].0.snippet.ends_with('…'));
+            hits[0].0.id=-1; hits[0].0.snippet="🙂".repeat(20000);
+            expand(&store,&mut hits,query,64,None).unwrap();
+            assert_eq!(hits[0].0.snippet.chars().count(),64);
+        }
     }
 
     #[test]

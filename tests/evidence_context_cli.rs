@@ -68,3 +68,18 @@ fn invalid_context_does_not_initialize_an_index() {
         assert!(!home.join(".recall/settings.json").exists());
     }
 }
+
+#[test]
+fn unlocated_one_letter_and_diacritic_snippets_obey_character_limits() {
+    let tmp=std::env::temp_dir().join(format!("recall-fallback-budget-{}",std::process::id()));
+    let home=tmp.join("home"); let vault=tmp.join("vault");
+    std::fs::create_dir_all(&home).unwrap(); std::fs::create_dir_all(&vault).unwrap();
+    std::fs::write(vault.join("long.md"),format!("x café {}", "z".repeat(20000))).unwrap();
+    ok(&home,&["settings","set","vault",vault.to_str().unwrap()]); ok(&home,&["index"]);
+    for query in ["x","cafe"] {
+        let hits:Vec<serde_json::Value>=serde_json::from_str(&ok(&home,&["query","--no-daemon","-c","fts5","--context","64","--json","--",query])).unwrap();
+        assert!(!hits.is_empty());
+        assert!(hits[0]["snippet"].as_str().unwrap().chars().count()<=64);
+    }
+    let _=std::fs::remove_dir_all(&tmp);
+}

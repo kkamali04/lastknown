@@ -131,7 +131,7 @@ Fused recall across the requested channels (default `fts5,bge`). The default pai
 **Flags:**
 - `--top, -k` (optional): Number of results to return (default: `20`).
 - `--channels, -c` (optional): Comma-separated channels to fuse.
-- `--context N` (optional, 0.1.1-alpha.1+): Indexed excerpt budget in Unicode characters, default `1200`. Accepts `64`–`8192`; `0` retains the compact highlighted excerpt. `RECALL_CONTEXT_CHARS` sets the default; the flag takes precedence. This changes displayed evidence, not ranks or scores. An existing index works without re-indexing.
+- `--context N` (optional, 0.1.1-alpha.1+): Excerpt budget in Unicode characters, default `1200`. Accepts `64`–`8192`; `0` retains the compact highlighted excerpt. `RECALL_CONTEXT_CHARS` sets the default; the flag takes precedence. This changes displayed evidence, not retrieval scores. With the default freshness ranking settings it also preserves result order. An existing index works without re-indexing.
 - `--json, -j` (optional): Emit results as a JSON array. Fields: `doc_id`, `rank` (0-based), `score`, `vault_path`, `title`, `snippet`, `source`, `ranks`, `scores`, `rrf`, the freshness fields in [docs/FRESHNESS.md](../docs/FRESHNESS.md), and `lacks` / `redactions` when they apply. Zero-cloud — only changes output format.
 - `--via-daemon` (optional): Force routing through the warm daemon; errors if daemon is not running. Without this flag the daemon is used automatically when available.
 
@@ -140,9 +140,11 @@ Expanded results include `context`: `selection` (`keyword`, `semantic`, or `docu
 UTF-8 body, which may be redacted; they are not positions in the current original file.
 Semantic selection uses the matching current BGE chunk when its hash and score agree.
 Legacy embeddings without usable offsets fall back to document context. A keyword
-passage that cannot be located keeps its compact excerpt and omits `context`.
+passage that cannot be located keeps a character-bounded compact excerpt and omits `context`.
 Freshness checks cover the expanded passage. A longer passage can therefore be marked
-changed when a compact passage is unchanged. Redacted values stay redacted.
+changed when a compact passage is unchanged. A nonzero `stale_penalty` can therefore
+change final result order; it defaults to zero. Redacted values stay redacted, and
+output-time redaction is applied before the final character bound.
 
 `rank` is authoritative. `score` is a legacy raw channel score, not fused confidence;
 `scores` and `ranks` expose channel contributions. `rrf` is informational when weighted

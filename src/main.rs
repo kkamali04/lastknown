@@ -970,6 +970,12 @@ fn human_text(sc: &scrub::Scrubber, text: &str) -> String {
     sc.scrub(&reply::plain(&sc.scrub(text))).into_owned()
 }
 
+fn query_excerpt(sc: &scrub::Scrubber, text: &str, chars: usize) -> String {
+    let mut out = sc.scrub(text).into_owned();
+    evidence::clip(&mut out, chars);
+    out
+}
+
 /// One hit of the human result list.
 struct HitText<'a> {
     title: &'a str,
@@ -990,6 +996,7 @@ fn print_hit_list(
     fresh: &[store::freshness::FreshInfo],
     truncated: Option<&str>,
     hits: &[HitText],
+    context_chars: usize,
 ) {
     let head = format!("recall query: top {} for: {}", hits.len(), human_text(sc, text));
     println!("\n{}\n", reply::paint(reply::BOLD, &reply::plain(&head)));
@@ -1031,7 +1038,9 @@ fn print_hit_list(
             println!("     redacted in original: {}", scrub::pointer_line(&ptrs));
         }
         if !h.snippet.is_empty() {
-            println!("     {}", reply::marks(&human_text(sc, h.snippet).replace('\n', " "), text));
+            let mut shown = human_text(sc, h.snippet).replace('\n', " ");
+            evidence::clip(&mut shown, context_chars);
+            println!("     {}", reply::marks(&shown, text));
         }
         if diagnostics {
             println!("     {}", reply::paint(reply::DIM, &h.provenance));
@@ -1808,7 +1817,7 @@ fn cmd_query(
                                 score: h.score,
                                 vault_path: h.path.clone(),
                                 title: sc.scrub(&h.title).into_owned(),
-                                snippet: sc.scrub(&h.snippet).into_owned(),
+                                snippet: query_excerpt(&sc, &h.snippet, context_chars),
                                 context: h.context.clone(),
                                 // A pre-2026-10-29 daemon sends no source; never claim "local".
                                 source: if h.source.is_empty() {
@@ -1842,7 +1851,7 @@ fn cmd_query(
                                 provenance: provenance_line(&h.source, &h.ranks, &h.scores, h.rrf),
                             })
                             .collect();
-                        print_hit_list(&text, &sc, &vault, &fresh, truncated, &list);
+                        print_hit_list(&text, &sc, &vault, &fresh, truncated, &list, context_chars);
                     }
                     return Ok(());
                 }
@@ -1927,7 +1936,7 @@ fn cmd_query(
                 score: h.score,
                 vault_path: h.path.clone(),
                 title: sc.scrub(&h.title).into_owned(),
-                snippet: sc.scrub(&h.snippet).into_owned(),
+                snippet: query_excerpt(&sc, &h.snippet, context_chars),
                 context: p.context.clone(),
                 source: p.source.clone(),
                 ranks: p.ranks.clone(),
@@ -1956,7 +1965,7 @@ fn cmd_query(
                 provenance: provenance_line(&p.source, &p.ranks, &p.scores, p.rrf),
             })
             .collect();
-        print_hit_list(&text, &sc, &vault, &fresh, truncated, &list);
+        print_hit_list(&text, &sc, &vault, &fresh, truncated, &list, context_chars);
     }
     Ok(())
 }
@@ -6626,6 +6635,15 @@ mod rg_preflight_tests {
 mod provenance_output_tests {
     use super::{provenance_line, QueryJsonHit};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn query_excerpt_is_bounded_after_output_time_redaction() {
+        let mut cfg=crate::scrub::Config::default(); cfg.custom=vec!["alpha".into()];
+        let sc=crate::scrub::Scrubber::new(&cfg);
+        let shown=super::query_excerpt(&sc,&"alpha ".repeat(30),64);
+        assert!(!shown.contains("alpha")); assert!(shown.chars().count()<=64);
+        assert!(shown.ends_with('…'));
+    }
 
     /// T10: the JSON contract is the seven legacy keys plus ranks, scores, rrf.
     #[test]
