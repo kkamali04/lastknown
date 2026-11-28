@@ -78,9 +78,9 @@ fn short_and_diacritic_queries_cannot_produce_oversized_excerpts() {
     let tmp=std::env::temp_dir().join(format!("recall-fallback-budget-{}",std::process::id()));
     let home=tmp.join("home"); let vault=tmp.join("vault");
     std::fs::create_dir_all(&home).unwrap(); std::fs::create_dir_all(&vault).unwrap();
-    std::fs::write(vault.join("long.md"),format!("x café {}", "z".repeat(20000))).unwrap();
+    std::fs::write(vault.join("long.md"),format!("x 港 café {}", "z".repeat(20000))).unwrap();
     ok(&home,&["settings","set","vault",vault.to_str().unwrap()]); ok(&home,&["index"]);
-    for query in ["x","cafe"] {
+    for query in ["x","港","cafe"] {
         let out=run_env(&home,&["query","--no-daemon","-c","fts5","--context","64","--json","--",query],&[("RECALL_ABSTAIN","off")]);
         assert!(out.status.success());
         let hits:Vec<serde_json::Value>=serde_json::from_slice(&out.stdout).unwrap();
