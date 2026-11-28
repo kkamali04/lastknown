@@ -238,6 +238,10 @@ pub const MAX_QUERY_K: usize = 500;
 /// so a client streaming megabytes without a `\n` would balloon the heap before
 /// the timeout fires. One real request is well under a KB, so 1 MiB is generous.
 const MAX_REQUEST_BYTES: u64 = 1 << 20;
+// Expanded replies can legitimately exceed the request cap. This separate
+// ceiling covers 500 x 8192 characters including worst-case JSON escaping,
+// with room for metadata; it is a read limit, not an eager allocation.
+const MAX_QUERY_REPLY_BYTES: u64 = 64 << 20;
 
 // ── Main accept loop ──────────────────────────────────────────────────────────
 
@@ -911,7 +915,7 @@ pub fn query_daemon_with_context(addr: &str, q: &str, k: usize, channels: &[Stri
     writeln!(write_stream, "{}", req).ok()?;
 
     let mut line = String::new();
-    BufReader::new(stream.take(MAX_REQUEST_BYTES))
+    BufReader::new(stream.take(MAX_QUERY_REPLY_BYTES))
         .read_line(&mut line)
         .ok()?;
 
@@ -1094,6 +1098,27 @@ mod tests {
         assert_eq!(compact[0].ranks, expanded[0].ranks);
         assert_eq!(compact[0].scores, expanded[0].scores);
         for n in [1,63,8193] { assert!(matches!(request(n), Response::Error { .. })); }
+    }
+
+    #[test]
+    fn expanded_query_replies_can_exceed_the_request_size_limit() {
+        let _guard=crate::query::tests::env_lock();
+        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr=listener.local_addr().unwrap().to_string();
+        let hits:Vec<_>=(0..256).map(|i| { let mut h=wire(i,1.,"fts5"); h.snippet="x".repeat(8192); h }).collect();
+        let reply=serde_json::to_string(&Response::Hits {ok:true,proto:WIRE_PROTO,hits}).unwrap();
+        assert!(reply.len()>MAX_REQUEST_BYTES as usize && reply.len()<MAX_QUERY_REPLY_BYTES as usize);
+        let server=std::thread::spawn(move || {
+            let (mut stream,_)=listener.accept().unwrap();
+            let mut request=String::new();
+            BufReader::new(stream.try_clone().unwrap()).read_line(&mut request).unwrap();
+            let request:serde_json::Value=serde_json::from_str(&request).unwrap();
+            assert_eq!(request["context_chars"],8192);
+            writeln!(stream,"{reply}").unwrap();
+        });
+        let got=query_daemon_with_context(&addr,"gateway",256,&["fts5".into()],8192).expect("legal expanded reply");
+        assert_eq!(got.len(),256); assert!(got.iter().all(|h| h.snippet.len()==8192));
+        server.join().unwrap();
     }
 
     #[test]
