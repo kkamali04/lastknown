@@ -2,9 +2,13 @@
 use std::{path::Path, process::{Command, Output}};
 
 fn run(home: &Path, args: &[&str]) -> Output {
+    run_env(home,args,&[])
+}
+fn run_env(home: &Path, args: &[&str], overrides: &[(&str,&str)]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_recall"));
     cmd.args(args).env("HOME",home).env("USERPROFILE",home);
     for (k,_) in std::env::vars() { if k.starts_with("RECALL_") { cmd.env_remove(k); } }
+    cmd.envs(overrides.iter().copied());
     cmd.output().expect("run isolated recall")
 }
 fn ok(home: &Path, args: &[&str]) -> String {
@@ -70,14 +74,19 @@ fn invalid_context_does_not_initialize_an_index() {
 }
 
 #[test]
-fn unlocated_one_letter_and_diacritic_snippets_obey_character_limits() {
+fn short_and_diacritic_queries_cannot_produce_oversized_excerpts() {
     let tmp=std::env::temp_dir().join(format!("recall-fallback-budget-{}",std::process::id()));
     let home=tmp.join("home"); let vault=tmp.join("vault");
     std::fs::create_dir_all(&home).unwrap(); std::fs::create_dir_all(&vault).unwrap();
     std::fs::write(vault.join("long.md"),format!("x café {}", "z".repeat(20000))).unwrap();
     ok(&home,&["settings","set","vault",vault.to_str().unwrap()]); ok(&home,&["index"]);
     for query in ["x","cafe"] {
-        let hits:Vec<serde_json::Value>=serde_json::from_str(&ok(&home,&["query","--no-daemon","-c","fts5","--context","64","--json","--",query])).unwrap();
+        let out=run_env(&home,&["query","--no-daemon","-c","fts5","--context","64","--json","--",query],&[("RECALL_ABSTAIN","off")]);
+        assert!(out.status.success());
+        let hits:Vec<serde_json::Value>=serde_json::from_slice(&out.stdout).unwrap();
+        // The normal query tokenizer drops one-letter subjects. Exercise the
+        // unlocated one-letter FTS shape directly in evidence.rs instead.
+        if query=="x" { assert!(hits.is_empty()); continue; }
         assert!(!hits.is_empty());
         assert!(hits[0]["snippet"].as_str().unwrap().chars().count()<=64);
     }
