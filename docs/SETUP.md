@@ -15,7 +15,7 @@ There is no mandatory account, provider key or LLM for default search.
 
 ## Install the runtime
 
-Get the matching [v0.1.0-alpha.1 archive](https://github.com/kkamali04/lastknown/releases/tag/v0.1.0-alpha.1)
+Get the matching [v0.1.1-alpha.1 archive](https://github.com/kkamali04/lastknown/releases/tag/v0.1.1-alpha.1)
 for Windows x64, Linux x64/ARM64 (glibc), or macOS Apple Silicon. Check its published
 checksum and extract the entire archive. Intel Mac, musl and Windows ARM64 are not
 validated packages. See [platform details](PLATFORMS.md).
@@ -41,8 +41,8 @@ sh ./Install-Lastknown.sh --vault "$HOME/notes"
 ```
 
 For a no-profile trial, use the [temporary demo/acceptance check](TRY-IT.md) instead.
-If you already use Recall/Lastknown, preserve the existing profile and discuss an upgrade
-before installing over it. No notes migration is needed for this documentation/integration update.
+If you already use Recall/Lastknown, follow [the upgrade guide](UPGRADE.md).
+The evidence-context update requires no notes migration, re-index or re-embedding.
 
 ## Choose your settings
 

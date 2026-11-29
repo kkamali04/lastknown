@@ -54,6 +54,8 @@ def main():
                if windows else ["sh", str(package / "Install-Lastknown.sh"), "--vault", str(args.home / "notes")])
     commands = [("install", install),
                 ("first-use", [sys.executable, str(package / "scripts/clean_install_smoke.py")]),
+                ("evidence-context", [sys.executable, str(package / "examples/evidence-retest/run.py"),
+                                      "--candidate", exe, "--output", str(args.results.parent / "evidence-context")]),
                 ("scrub", [sys.executable, "-I", str(package / "scripts/scrub_e2e.py"), exe]),
                 ("ui-and-daemon", [sys.executable, "-I", str(package / "scripts/ui_e2e.py"), exe])]
     if not windows:

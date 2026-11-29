@@ -21,15 +21,15 @@ Respect existing authorization; present unresolved user choices before their dep
 
 ## 2. Install a prebuilt runtime
 
-Use the [four-platform alpha packages](https://github.com/kkamali04/lastknown/releases/tag/v0.1.0-alpha.1)
+Use the [four-platform alpha packages](https://github.com/kkamali04/lastknown/releases/tag/v0.1.1-alpha.1)
 and the [setup commands](docs/SETUP.md#install-the-runtime). Check the published SHA256
 identity before executing downloads. Extract the entire archive; do not run an isolated
 binary or build Rust merely because a source checkout is available.
 
-Keep this repository checkout for its newer skill, hook code and guides: the alpha
-archives are a frozen earlier source snapshot. Read installer output and stop on a
+Each archive includes the skill, hook code and guides for its exact source snapshot.
+Read installer output and stop on a
 failed semantic backend or MCP handshake. Do not repeatedly reinstall to fix a client entry.
-An existing installation/profile needs an explicit upgrade plan and preservation of notes/settings.
+For an existing installation, follow [the upgrade guide](docs/UPGRADE.md) to preserve notes/settings.
 
 ## 3. Choose settings and connect the requested client
 

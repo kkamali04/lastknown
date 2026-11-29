@@ -49,11 +49,11 @@ internet for pinned runtime/model and MCP dependencies. Rust is unnecessary.
 
 | Windows x64 | Linux x64 | Linux ARM64 | macOS Apple Silicon |
 |---|---|---|---|
-| [ZIP](https://github.com/kkamali04/lastknown/releases/download/v0.1.0-alpha.1/lastknown-windows-x64.zip) | [tar.gz](https://github.com/kkamali04/lastknown/releases/download/v0.1.0-alpha.1/lastknown-linux-x64.tar.gz) | [tar.gz](https://github.com/kkamali04/lastknown/releases/download/v0.1.0-alpha.1/lastknown-linux-arm64.tar.gz) | [tar.gz](https://github.com/kkamali04/lastknown/releases/download/v0.1.0-alpha.1/lastknown-macos-arm64.tar.gz) |
+| [ZIP](https://github.com/kkamali04/lastknown/releases/download/v0.1.1-alpha.1/lastknown-windows-x64.zip) | [tar.gz](https://github.com/kkamali04/lastknown/releases/download/v0.1.1-alpha.1/lastknown-linux-x64.tar.gz) | [tar.gz](https://github.com/kkamali04/lastknown/releases/download/v0.1.1-alpha.1/lastknown-linux-arm64.tar.gz) | [tar.gz](https://github.com/kkamali04/lastknown/releases/download/v0.1.1-alpha.1/lastknown-macos-arm64.tar.gz) |
 
-The source **0.1.1-alpha.1 candidate** adds longer answer excerpts and matched semantic
-passages. The downloads above remain the earlier alpha. See the [change notes](docs/EVIDENCE-UPDATE.md)
-and [one-pass retest](examples/evidence-retest/README.md); no new private-quiz score is claimed.
+**0.1.1-alpha.1** adds longer answer excerpts and matched semantic passages. Existing users:
+[upgrade and retest without rebuilding your index](docs/UPGRADE.md). See the
+[change notes](docs/EVIDENCE-UPDATE.md); no new private-quiz score is claimed.
 
 ```powershell
 # Windows — from the extracted package
@@ -80,7 +80,8 @@ recall ui
 ```
 
 The executable remains named `recall`. [Try the isolated freshness demo first →](docs/TRY-IT.md)
-All four packages passed [native acceptance](https://github.com/kkamali04/lastknown/actions/runs/45003961345).
+Per-platform acceptance, exact source and artifact hashes are recorded in the
+[release receipt](https://github.com/kkamali04/lastknown/releases/tag/v0.1.1-alpha.1).
 [Platform requirements and checksums →](docs/PLATFORMS.md)
 
 ### Connect an agent
@@ -92,8 +93,8 @@ All four packages passed [native acceptance](https://github.com/kkamali04/lastkn
 | Claude Code hooks, opt-in | Startup availability context; session-end capture into private notes | [Hooks](docs/HOOKS.md) |
 | CLI / local browser UI | Save, index, embed, refresh, settings and diagnostics | [CLI](docs/CLI.md) / [settings walkthrough](docs/SETUP.md#choose-your-settings) |
 
-The **new skill/hooks live in this repo**; the existing alpha archives contain the earlier
-runtime. Keep a checkout for these integrations. Capture is off until configured, supports
+The packages include the skill, hooks and guides from their exact source commit.
+Capture is off until configured, supports
 Claude Code transcripts only, and needs a separate embedding pass for semantic retrieval.
 
 ## What the tests show

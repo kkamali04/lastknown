@@ -1,4 +1,4 @@
-# Evidence context candidate: 0.1.1-alpha.1
+# Evidence context update: 0.1.1-alpha.1
 
 An external 20-question private-corpus comparison found Lastknown often retrieved
 the answer file while its short excerpt stopped before the answer. This update
@@ -29,7 +29,7 @@ recover a fact that was never written to the indexed sources.
 
 Separate follow-ups remain: configurable LAN-address redaction, repeated-boilerplate
 ranking, current-note preference, finer embedding progress and measured low-memory
-behavior. This candidate does not fix them. The report's Mac swapping claim was not
+behavior. This update does not fix them. The report's Mac swapping claim was not
 measured, and its interrupted/resumed build time is not a clean full-build benchmark.
 
 Run the [one-pass retest](../examples/evidence-retest/README.md) in a temporary profile.
