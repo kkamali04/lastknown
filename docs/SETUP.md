@@ -83,8 +83,8 @@ run `recall embed` to give it semantic coverage. Search returns evidence, not a 
    your client's supported skills directory. Common locations: `~/.claude/skills/lastknown`
    for Claude Code, `~/.agents/skills/lastknown` for Codex. Retain an existing skill until
    its replacement is reviewed. Restart/reload the client if needed.
-3. If desired, add [Claude Code hooks](HOOKS.md). Keep the current repo checkout: those
-   new integrations are not bundled in the frozen alpha archives. Other clients get
+3. If desired, add [Claude Code hooks](HOOKS.md) from the matching release package
+   or a checkout of its exact source commit. Other clients get
    MCP/CLI search; this repo does not supply their automatic transcript capture.
 4. In the client, call health, search, semantic search, recent and identity. Ask a question
    whose source you can inspect. Registration alone is not a successful connection test.
